@@ -110,8 +110,6 @@ fun AgreementScreen(
         showContent = true
     }
 
-    }
-
     AdaptiveContent(
         miuix = {
             val scrollBehavior = MiuixScrollBehavior()
