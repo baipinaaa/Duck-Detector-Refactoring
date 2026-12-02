@@ -17,6 +17,9 @@
 
 package com.eltavine.duckdetector.features.tee.data.report
 
+import com.eltavine.duckdetector.features.tee.domain.TeeEvidenceItem
+import com.eltavine.duckdetector.features.tee.domain.TeeEvidenceTopic
+
 internal fun keyMetadataSemanticsValue(artifacts: TeeScanArtifacts): String {
     val result = artifacts.keyMetadataSemantics
     return when {
@@ -53,9 +56,10 @@ internal fun operationErrorPathValue(artifacts: TeeScanArtifacts): String {
 
 internal fun pruningValue(artifacts: TeeScanArtifacts): String {
     return if (artifacts.pruning.operationsCreated == 0) {
-        "Skipped"
+        "Unavailable • ${artifacts.pruning.detail}"
     } else {
-        "${artifacts.pruning.invalidatedOperations}/${artifacts.pruning.operationsCreated} invalidated"
+        "${artifacts.pruning.invalidatedOperations}/${artifacts.pruning.operationsCreated} failed • " +
+            (if (artifacts.pruning.suspicious) "No operation invalidation observed • " else "") + artifacts.pruning.detail
     }
 }
 
@@ -90,13 +94,28 @@ internal fun biometricIntegrationValue(artifacts: TeeScanArtifacts): String {
     }
 }
 
+internal fun strongBoxFact(artifacts: TeeScanArtifacts): TeeEvidenceItem = fact(
+    "StrongBox",
+    strongBoxValue(artifacts),
+    strongBoxLevel(artifacts),
+    hiddenCopyText = artifacts.strongBox.binderObservation?.let { binder ->
+        listOf(binder.detail, artifacts.strongBox.keyInfoUnavailableDetail)
+            .filter(String::isNotBlank)
+            .joinToString("\n")
+    },
+    topic = TeeEvidenceTopic.STRONGBOX,
+)
+
 internal fun strongBoxValue(artifacts: TeeScanArtifacts): String {
     val strongBox = artifacts.strongBox
-    if (strongBox.hardFailures.isNotEmpty()) {
-        return strongBox.hardFailures.first()
+    val binder = strongBox.binderObservation
+    val binderFailure = binder?.takeIf { it.failed }?.summary
+    strongBox.hardFailures.firstOrNull()?.let { failure ->
+        return listOfNotNull(failure, binderFailure).joinToString(" • ")
     }
+
     val state = when {
-        !strongBox.requested && !strongBox.advertised -> "Not advertised"
+        binderFailure != null -> binderFailure
         strongBox.available -> buildString {
             append("Available")
             strongBox.keyInfoLevel?.let {
@@ -104,7 +123,6 @@ internal fun strongBoxValue(artifacts: TeeScanArtifacts): String {
                 append(it)
             }
         }
-
         // "Not confirmed" covers both a key that came back without StrongBox backing and a probe
         // that never got an answer. Only the first is evidence about the device, so name the
         // reason whenever the probe recorded one.
@@ -116,17 +134,12 @@ internal fun strongBoxValue(artifacts: TeeScanArtifacts): String {
             }
         }
 
+        binder != null -> binder.summary
+        !strongBox.advertised -> "Not advertised"
         else -> "Skipped"
     }
-    // Warnings follow the state instead of replacing it. They are INFO-level notes here, and a
-    // working StrongBox that signed quickly is still a working StrongBox, so leading with the
-    // note used to hide both availability and the reported key level. All of them are kept
-    // because showing only the first dropped the rest.
-    return if (strongBox.warnings.isEmpty()) {
-        state
-    } else {
-        (listOf(state) + strongBox.warnings).joinToString(" • ")
-    }
+    // Keep availability and the key level visible before the informational notes.
+    return (listOf(state) + strongBox.warnings).joinToString(" • ")
 }
 
 internal fun listEntriesConsistencyValue(artifacts: TeeScanArtifacts): String {

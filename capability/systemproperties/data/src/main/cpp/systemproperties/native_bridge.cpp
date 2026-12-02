@@ -19,6 +19,7 @@
 
 #include "systemproperties/boot_param_utils.h"
 #include "systemproperties/prop_area_probe.h"
+#include "systemproperties/prop_area_reader.h"
 #include "systemproperties/property_utils.h"
 #include "systemproperties/readonly_handle_probe.h"
 
@@ -89,15 +90,20 @@ Java_com_eltavine_duckdetector_capability_systemproperties_data_SystemProperties
     const auto readonly_handle_snapshot =
             systemproperties::scan_readonly_property_handles(properties);
 
+    const auto area_reads = systemproperties::read_mapped_properties(properties);
+
     std::ostringstream output;
     output << "AVAILABLE=1\n";
     output << "RAW_CMDLINE=" << systemproperties::escape_value(raw_cmdline) << "\n";
     output << "RAW_BOOTCONFIG=" << systemproperties::escape_value(raw_bootconfig) << "\n";
     output << "PROP_AREA_AVAILABLE=" << (prop_area_snapshot.available ? 1 : 0) << "\n";
     output << "PROP_AREA_CONTEXTS=" << prop_area_snapshot.context_count << "\n";
+    output << "PROP_AREA_PARSE_FAILURES=" << prop_area_snapshot.parse_failure_count << "\n";
     output << "PROP_AREA_HOLES=" << prop_area_snapshot.hole_count << "\n";
     output << "RO_HANDLE_AVAILABLE=" << (readonly_handle_snapshot.available ? 1 : 0) << "\n";
     output << "RO_HANDLE_CHECKED=" << readonly_handle_snapshot.checked_count << "\n";
+
+    output << "PROP_AREA_READ_CONTEXTS=" << area_reads.context_count << "\n";
 
     for (const auto &[key, value]: libc_properties) {
         output << "PROP=" << key << "|" << systemproperties::escape_value(value) << "\n";
@@ -110,13 +116,26 @@ Java_com_eltavine_duckdetector_capability_systemproperties_data_SystemProperties
     }
     for (const auto &finding: prop_area_snapshot.findings) {
         output
-                << "PROP_AREA_FINDING="
-                << finding.context
-                << '|'
+                << (finding.allocation_overlap ? "PROP_AREA_OVERLAP=" : "PROP_AREA_FINDING_V2=")
+                << systemproperties::escape_value(finding.context)
+                << '\t'
                 << finding.hole_count
-                << '|'
+                << '\t'
                 << systemproperties::escape_value(finding.detail)
                 << "\n";
+    }
+
+    for (const auto &read: area_reads.reads) {
+        output << "PROP_AREA_READ=" << systemproperties::escape_value(read.property) << '\t'
+               << systemproperties::escape_value(read.context) << '\t'
+               << (read.libc_value.has_value() ? 1 : 0) << '\t'
+               << systemproperties::escape_value(read.area_property) << "\n";
+        output << "PROP_AREA_VALUE=" << systemproperties::escape_value(read.property) << '\t'
+               << systemproperties::escape_value(read.area_value) << "\n";
+        if (read.libc_value) {
+            output << "PROP_AREA_LIBC_VALUE=" << systemproperties::escape_value(read.property) << '\t'
+                   << systemproperties::escape_value(*read.libc_value) << "\n";
+        }
     }
 
     return to_jstring(env, output.str());

@@ -255,23 +255,29 @@ class Keystore2PrivateBinderClient {
 
     fun describeThrowable(throwable: Throwable): String = describeKeystoreThrowable(throwable)
 
-    fun getKeystoreService(): Any? {
-        return runCatching {
-            val binder = lookupBinder() ?: return null
-            val stubClass = loadClass("${CLASS_IKEYSTORE_SERVICE}\$Stub")
-            val asInterface = stubClass.getMethod("asInterface", IBinder::class.java)
-            asInterface.invoke(null, binder)
-        }.getOrNull()
-    }
+    fun getKeystoreService(): Any? = runCatching {
+        lookupBinder()?.let(::serviceFromBinder)
+    }.getOrNull()
+
+    internal fun getUnhookedKeystoreService(): Any? =
+        KeystoreBinderCaptureHook.unhookedKeystore2Remote()?.let(::serviceFromBinder)
+
+    private fun serviceFromBinder(binder: IBinder): Any? = runCatching {
+        val stubClass = loadClass("${CLASS_IKEYSTORE_SERVICE}\$Stub")
+        val asInterface = stubClass.getMethod("asInterface", IBinder::class.java)
+        asInterface.invoke(null, binder)
+    }.getOrNull()
 
     fun resolveSecurityLevel(service: Any, level: Int): Any? {
-        return runCatching {
-            val method = service.javaClass.methods.firstOrNull {
-                it.name == "getSecurityLevel" && it.parameterTypes.size == 1
-            } ?: throw NoSuchMethodException("Unable to find hidden getSecurityLevel(int) on ${service.javaClass.name}")
-            method.isAccessible = true
-            method.invoke(service, level)
-        }.getOrNull()
+        return runCatching { resolveSecurityLevelOrThrow(service, level) }.getOrNull()
+    }
+
+    internal fun resolveSecurityLevelOrThrow(service: Any, level: Int): Any? {
+        val method = service.javaClass.methods.firstOrNull {
+            it.name == "getSecurityLevel" && it.parameterTypes.size == 1
+        } ?: throw NoSuchMethodException("Unable to find hidden getSecurityLevel(int) on ${service.javaClass.name}")
+        method.isAccessible = true
+        return method.invoke(service, level)
     }
 
     fun toObjectArray(value: Any?): Array<Any?> {

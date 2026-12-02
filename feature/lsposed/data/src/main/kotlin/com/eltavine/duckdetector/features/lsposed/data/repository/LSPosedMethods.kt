@@ -18,6 +18,7 @@
 package com.eltavine.duckdetector.features.lsposed.data.repository
 
 import com.eltavine.duckdetector.features.lsposed.data.native.LSPosedNativeSnapshot
+import com.eltavine.duckdetector.features.lsposed.data.probes.LegacyBinderObservation
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedBridgeFieldProbeResult
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedClassLoaderProbeResult
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedDirtyPolicyProbeResult
@@ -25,6 +26,7 @@ import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedHookCallbac
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedLogcatProbeResult
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedRuntimeArtifactProbeResult
 import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedZygotePermissionProbeResult
+import com.eltavine.duckdetector.features.lsposed.data.probes.LSPosedReadprocState
 import com.eltavine.duckdetector.features.lsposed.domain.LSPosedMethod
 import com.eltavine.duckdetector.features.lsposed.domain.LSPosedMethodOutcome
 import com.eltavine.duckdetector.features.lsposed.domain.LSPosedMethodResult
@@ -42,6 +44,8 @@ internal fun LSPosedRepository.buildMethods(
     stackHitCount: Int,
     hookCallbackResult: LSPosedHookCallbackProbeResult,
     binderHitCount: Int,
+    serverObservation: LegacyBinderObservation,
+    timingObservation: LegacyBinderObservation,
     zygotePermissionResult: LSPosedZygotePermissionProbeResult,
     runtimeArtifactResult: LSPosedRuntimeArtifactProbeResult,
     logcatResult: LSPosedLogcatProbeResult,
@@ -55,6 +59,7 @@ internal fun LSPosedRepository.buildMethods(
             !zygotePermissionResult.available ||
             !runtimeArtifactResult.available ||
             !logcatResult.available ||
+            serverObservation.coverageLimited || timingObservation.coverageLimited ||
             packageVisibility != LSPosedPackageVisibility.FULL
     return listOf(
         LSPosedMethodResult(
@@ -124,21 +129,18 @@ internal fun LSPosedRepository.buildMethods(
             detail = "Probes activity and serial Binder services for LSPosed bridge transaction behavior and descriptors.",
         ),
         LSPosedMethodResult(
-            method = LSPosedMethod.ZYGOTE_PERMISSIONS,
-            summary = when {
-                !zygotePermissionResult.available -> "Unavailable"
-                zygotePermissionResult.mismatchCount > 0 -> "${zygotePermissionResult.mismatchCount} mismatch(es)"
-                zygotePermissionResult.auditedGrantCount > 0 -> "${zygotePermissionResult.auditedGrantCount} grant(s) clean"
-                else -> "No mapped grants"
-            },
-            outcome = when {
-                !zygotePermissionResult.available -> LSPosedMethodOutcome.SUPPORT
-                zygotePermissionResult.mismatchCount > 0 -> LSPosedMethodOutcome.DETECTED
-                zygotePermissionResult.auditedGrantCount > 0 -> LSPosedMethodOutcome.CLEAN
-                else -> LSPosedMethodOutcome.SUPPORT
-            },
-            detail = "Compares granted app permissions against the zygote-assigned supplemental GIDs exposed through /proc/self/status. ${zygotePermissionResult.detail}",
+            method = LSPosedMethod.SYSTEM_SERVER_OUTPUT,
+            summary = serverObservation.summary,
+            outcome = serverObservation.outcome,
+            detail = serverObservation.detail,
         ),
+        LSPosedMethodResult(
+            method = LSPosedMethod.BINDER_TIMING,
+            summary = timingObservation.summary,
+            outcome = timingObservation.outcome,
+            detail = timingObservation.detail,
+        ),
+        zygotePermissionMethod(zygotePermissionResult),
         LSPosedMethodResult(
             method = LSPosedMethod.RUNTIME_ARTIFACTS,
             summary = runtimeProbeSummary(runtimeArtifactResult),
@@ -191,7 +193,7 @@ internal fun LSPosedRepository.buildMethods(
                 nativeSnapshot.heapAvailable -> LSPosedMethodOutcome.CLEAN
                 else -> LSPosedMethodOutcome.SUPPORT
             },
-            detail = "Samples readable Dalvik heap regions through /proc/self/mem for LSPosed and Xposed keyword residuals.",
+            detail = "Samples readable Dalvik heap regions for LSPosed and Xposed keyword residuals.",
         ),
         LSPosedMethodResult(
             method = LSPosedMethod.NATIVE_LIBRARY,
@@ -217,6 +219,23 @@ internal fun LSPosedRepository.buildMethods(
         ),
     )
 }
+
+internal fun zygotePermissionMethod(result: LSPosedZygotePermissionProbeResult) = LSPosedMethodResult(
+    method = LSPosedMethod.ZYGOTE_PERMISSIONS,
+    summary = when {
+        result.mismatchCount > 0 -> "${result.mismatchCount} permission GID mismatch(es)"
+        result.isolatedReadproc == LSPosedReadprocState.MISSING -> "Isolated readproc missing"
+        !result.available -> "Partial"
+        else -> "${result.auditedGrantCount} grant(s) clean; isolated readproc present"
+    },
+    outcome = when {
+        result.signals.any { it.severity == LSPosedSignalSeverity.DANGER } -> LSPosedMethodOutcome.DETECTED
+        result.signals.any { it.severity == LSPosedSignalSeverity.WARNING } -> LSPosedMethodOutcome.WARNING
+        !result.available -> LSPosedMethodOutcome.SUPPORT
+        else -> LSPosedMethodOutcome.CLEAN
+    },
+    detail = "Checks granted permission GIDs in the app and inherited readproc in a plain isolated helper. " + result.detail,
+)
 
 internal fun LSPosedRepository.probeSummary(
     signals: List<LSPosedSignal>,

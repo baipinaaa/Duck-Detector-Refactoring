@@ -29,13 +29,16 @@ class TeeReportReducer(
         val patchState = buildPatchState(artifacts)
         val policyHardIndicators = collectPolicyHardIndicators(artifacts)
         val policySoftIndicators = collectPolicySoftIndicators(artifacts, patchState)
-        val supplementaryIndicators = collectSupplementaryIndicators(artifacts)
+        val scoredSupplementaryIndicators = collectSupplementaryIndicators(artifacts)
+        // A StrongBox routing inconsistency affects review status without adding tamper evidence.
+        val supplementaryIndicators =
+            scoredSupplementaryIndicators + listOfNotNull(strongBoxAvailabilityIndicator(artifacts))
         val effectiveTier = effectiveTier(artifacts)
         val verdict = determineVerdict(artifacts, policyHardIndicators, policySoftIndicators)
         val supplementaryDangerCount =
-            supplementaryIndicators.count { it.level == TeeSignalLevel.FAIL }
+            scoredSupplementaryIndicators.count { it.level == TeeSignalLevel.FAIL }
         val supplementaryWarningCount =
-            supplementaryIndicators.count { it.level == TeeSignalLevel.WARN }
+            scoredSupplementaryIndicators.count { it.level == TeeSignalLevel.WARN }
         val tamperScore = (
                 (policyHardIndicators.size * 28) +
                         (policySoftIndicators.size * 8) +
@@ -51,11 +54,22 @@ class TeeReportReducer(
         )
         val normalizedTrustRoot = normalizeTrustRoot(artifacts.trust.trustRoot)
         val nativeProbesAvailable = artifacts.native.collection.isTrustworthy
+        val keystoreCoverageLimited =
+                artifacts.isolatedVbmeta.state == IsolatedVbmetaState.UNAVAILABLE ||
+                artifacts.soter.coverageLimited ||
+                (artifacts.binderHookBootstrap.executed && !artifacts.binderHookBootstrap.hookInstalled) ||
+                (artifacts.binderChainConsistency.executed && !artifacts.binderChainConsistency.coverageComplete) ||
+                (artifacts.binderPatchMode.executed && (!artifacts.binderPatchMode.hookInstalled ||
+                    !artifacts.binderPatchMode.generateMaterialAvailable || !artifacts.binderPatchMode.keyEntryMaterialAvailable)) ||
+                (artifacts.legacyKeystorePath.executed && !artifacts.legacyKeystorePath.legacyMaterialAvailable) ||
+                artifacts.pairConsistency.signingFailed ||
+                artifacts.oversizedChallenge.inconclusiveSizes.isNotEmpty() ||
+                (!artifacts.oversizedChallenge.executed && artifacts.oversizedChallenge.detail.startsWith("Normal-length"))
         val report = TeeReport(
             stage = TeeScanStage.READY,
             verdict = verdict,
             tier = effectiveTier,
-            headline = headlineFor(verdict, supplementaryIndicators, nativeProbesAvailable),
+            headline = headlineFor(verdict, supplementaryIndicators, nativeProbesAvailable, keystoreCoverageLimited),
             summary = summaryFor(
                 verdict = verdict,
                 artifacts = artifacts,
@@ -63,6 +77,7 @@ class TeeReportReducer(
                 policySoftIndicators = policySoftIndicators,
                 supplementaryIndicators = supplementaryIndicators,
                 nativeProbesAvailable = nativeProbesAvailable,
+                keystoreCoverageLimited = keystoreCoverageLimited,
             ),
             collapsedSummary = collapsedSummaryFor(
                 verdict = verdict,
@@ -70,6 +85,7 @@ class TeeReportReducer(
                 policySoftIndicators = policySoftIndicators,
                 supplementaryIndicators = supplementaryIndicators,
                 nativeProbesAvailable = nativeProbesAvailable,
+                keystoreCoverageLimited = keystoreCoverageLimited,
             ),
             trustRoot = normalizedTrustRoot,
             localTrustChainLevel = localTrustChainLevel(artifacts),
@@ -79,6 +95,7 @@ class TeeReportReducer(
             supplementaryIndicatorCount = supplementaryIndicators.size,
             supplementaryReviewLevel = supplementaryReviewLevel(supplementaryIndicators),
             nativeProbesAvailable = nativeProbesAvailable,
+            keystoreCoverageLimited = keystoreCoverageLimited,
             signals = buildSignals(
                 artifacts = artifacts,
                 patchState = patchState,

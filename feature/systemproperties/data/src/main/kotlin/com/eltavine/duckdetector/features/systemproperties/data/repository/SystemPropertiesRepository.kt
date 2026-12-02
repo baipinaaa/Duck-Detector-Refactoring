@@ -35,6 +35,7 @@ class SystemPropertiesRepository(
     private val consistencyUtils: SystemPropertyConsistencyUtils = SystemPropertyConsistencyUtils(),
 ) : DetectorScanner<SystemPropertiesReport> {
     private val propertyAreaMtimeProbe = PropertyAreaMtimeProbe()
+    private val buildPropertyConsistencyProbe by lazy { BuildPropertyConsistencyProbe() }
 
     override suspend fun scan(): SystemPropertiesReport = withContext(Dispatchers.IO) {
         runCatching { scanInternal() }
@@ -45,7 +46,8 @@ class SystemPropertiesRepository(
 
     private fun scanInternal(): SystemPropertiesReport {
         val trackedProperties =
-            (SystemPropertiesCatalog.rules.map { it.property } + SystemPropertiesCatalog.infoProperties)
+            (SystemPropertiesCatalog.rules.map { it.property } + SystemPropertiesCatalog.infoProperties +
+                buildPropertyConsistencyProbe.propertyNames)
                 .distinct()
         val nativeSnapshot = readUtils.collectNativeSnapshot(trackedProperties)
         val propertyCache = linkedMapOf<String, MultiSourcePropertyRead>()
@@ -87,21 +89,32 @@ class SystemPropertiesRepository(
 
         val buildSignals = buildBuildConstantSignals()
         val sourceSignals = consistencyUtils.buildSourceMismatchSignals(propertyCache.values)
+        // Preserve the original independent Build.TYPE/TAGS/FINGERPRINT
+        // versus property WARNING checks. The newer Build/libc/mapped-area
+        // probe is complementary and may intentionally skip comparisons
+        // when appcompat override state is unknown or active. It must not
+        // suppress a positive emitted by the pre-existing detector.
         val consistencySignals = consistencyUtils.buildConsistencySignals(
             readsByProperty = propertyCache,
             nativeSnapshot = nativeSnapshot,
         )
         val propAreaSignals = buildPropAreaSignals(nativeSnapshot)
+        val propAreaOverlapContexts = nativeSnapshot.propAreaFindings.filter { it.allocationOverlap }.map { it.context }
+        val rawPropertySignals = buildRawPropertySignals(nativeSnapshot)
+        val buildPropertyConsistency = buildPropertyConsistencyProbe.inspect(nativeSnapshot)
 
         val propertySignals =
             ruleSignals +
                     buildSignals +
                     sourceSignals +
-                    consistencySignals
+                    consistencySignals +
+                    rawPropertySignals +
+                    buildPropertyConsistency.signals
         if (
             propertySignals.isEmpty() &&
             propAreaSignals.isEmpty() &&
             infoSignals.isEmpty() &&
+            propAreaOverlapContexts.isEmpty() &&
             !nativeSnapshot.propAreaAvailable
         ) {
             return SystemPropertiesReport.failed(
@@ -138,6 +151,8 @@ class SystemPropertiesRepository(
             propAreaAvailable = nativeSnapshot.propAreaAvailable,
             propAreaContextCount = nativeSnapshot.propAreaContextCount,
             propAreaHoleCount = nativeSnapshot.propAreaHoleCount,
+            propAreaParseFailures = nativeSnapshot.propAreaParseFailures,
+            propAreaOverlapContexts = propAreaOverlapContexts,
             methods = buildMethods(
                 ruleSignals = ruleSignals,
                 infoSignals = infoSignals,
@@ -154,8 +169,12 @@ class SystemPropertiesRepository(
                 propAreaAvailable = nativeSnapshot.propAreaAvailable,
                 propAreaContextCount = nativeSnapshot.propAreaContextCount,
                 propAreaHoleCount = nativeSnapshot.propAreaHoleCount,
-            ),
+                propAreaParseFailures = nativeSnapshot.propAreaParseFailures,
+                propAreaOverlapContexts = propAreaOverlapContexts,
+            ) + buildRawPropertyMethod(nativeSnapshot) + buildPropertyConsistency.method,
             propertyAreaMtimes = propertyAreaMtimeProbe.read(),
+            mappedPropertyValuesAvailable = nativeSnapshot.rawPropertyReads.isNotEmpty(),
+            buildPropertyConsistencyAvailable = buildPropertyConsistency.complete,
         )
     }
 

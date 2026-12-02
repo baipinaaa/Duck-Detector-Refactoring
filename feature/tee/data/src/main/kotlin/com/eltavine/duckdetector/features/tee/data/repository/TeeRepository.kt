@@ -20,7 +20,10 @@ package com.eltavine.duckdetector.features.tee.data.repository
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import com.eltavine.duckdetector.capability.helperprocess.data.IsolatedHelperProbeManager
+import com.eltavine.duckdetector.features.tee.data.report.IsolatedVbmetaObservation
 import com.eltavine.duckdetector.capability.attestation.data.AndroidAttestationCollector
+import com.eltavine.duckdetector.core.platform.HiddenSystemProperties
 import com.eltavine.duckdetector.core.platform.PlatformFailureName
 import com.eltavine.duckdetector.features.tee.data.native.TeeNativeBridge
 import com.eltavine.duckdetector.features.tee.data.preferences.TeeNetworkConsentStore
@@ -40,6 +43,7 @@ import com.eltavine.duckdetector.features.tee.data.verification.keystore.Keystor
 import com.eltavine.duckdetector.features.tee.data.verification.rkp.RkpProvisionedManufacturerProbe
 import com.eltavine.duckdetector.features.tee.data.verification.keystore.VintfKeyMintVersionProbe
 import com.eltavine.duckdetector.features.tee.data.verification.rkp.RkpExtensionAnalyzer
+import com.eltavine.duckdetector.features.tee.data.verification.strongbox.inspectStrongBoxBinder
 import com.eltavine.duckdetector.features.tee.domain.TeeReport
 import com.eltavine.duckdetector.core.detector.DetectorScanner
 import com.eltavine.duckdetector.features.tee.domain.TeeSoterState
@@ -83,10 +87,36 @@ class TeeRepository(
             val crl = crlStatusService.inspect(snapshot.rawCertificates)
             val native =
                 nativeBridge.collectSnapshot(snapshot.rawCertificates.firstOrNull()?.encoded)
-            val soter = runCatching { soterProbe.inspect() }.getOrDefault(TeeSoterState())
+            val soter = runCatching { soterProbe.inspect() }.getOrElse {
+                TeeSoterState(coverageLimited = true, summary = "Soter probe unavailable: ${PlatformFailureName.of(it)}")
+            }
             val bootConsistency = bootConsistencyProbe.inspect(snapshot)
+            val isolatedVbmeta = IsolatedVbmetaObservation.compare(
+                bootConsistency.runtimeVbmetaDigest,
+                IsolatedHelperProbeManager(appContext).readIsolatedVbmetaDigest(),
+                IsolatedVbmetaObservation.trustedReference(
+                    snapshot, trust, crl,
+                    HiddenSystemProperties.read("ro.product.first_api_level").getOrNull()?.toIntOrNull(),
+                ),
+            )
             val supplementaryAttestationInfo = supplementaryAttestationInfoProbe.inspect(snapshot)
             val vintfKeyMintVersion = vintfKeyMintVersionProbe.inspect(snapshot)
+            val deepChecksAllowed = snapshot.tier == TeeTier.TEE || snapshot.tier == TeeTier.STRONGBOX
+            val binderCheckSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            val strongBoxAdvertised = if (deepChecksAllowed || binderCheckSupported) {
+                val feature = runCatching {
+                    appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+                }
+                if (binderCheckSupported) feature.getOrNull() else feature.getOrThrow()
+            } else {
+                null
+            }
+            val strongBoxBinder = inspectStrongBoxBinder(
+                sdkInt = Build.VERSION.SDK_INT,
+                manifest = vintfKeyMintVersion,
+                advertised = strongBoxAdvertised,
+                readMergedManifest = { vintfKeyMintVersionProbe.mergedDeviceManifestDeclaresStrongBox() },
+            )
             // 这条探针要成对生成带 attestation 的 key，代价明显，因此只在硬件 KeyMint 层级下运行
             // This probe generates attested keys pairwise and is visibly expensive, so it only runs on a hardware KeyMint tier.
             // keystore2 的 RkpdProvisioned 分支从 Android 15 起才有 process_certificate_chain 调用点
@@ -96,7 +126,7 @@ class TeeRepository(
                     probeRan = false,
                     detail = "Skipped because keystore2 has no certificate post-processing call site below Android 15.",
                 )
-            } else if (snapshot.tier == TeeTier.TEE || snapshot.tier == TeeTier.STRONGBOX) {
+            } else if (deepChecksAllowed) {
                 runCatching {
                     postProcessingProbe.inspect(useStrongBox = snapshot.tier == TeeTier.STRONGBOX)
                 }.getOrElse {
@@ -118,7 +148,8 @@ class TeeRepository(
             )
             val deepChecks = deepCheckRunner.collect(
                 useStrongBox = snapshot.tier == TeeTier.STRONGBOX,
-                deepChecksAllowed = snapshot.tier == TeeTier.TEE || snapshot.tier == TeeTier.STRONGBOX,
+                deepChecksAllowed = deepChecksAllowed,
+                strongBoxAdvertised = strongBoxAdvertised == true,
                 snapshot = snapshot,
                 vintfKeyMintVersion = vintfKeyMintVersion,
                 timingSideChannel = timingSideChannel,
@@ -169,10 +200,11 @@ class TeeRepository(
                     pruning = deepChecks.pruning,
                     dualAlgorithm = deepChecks.dualAlgorithm,
                     idAttestation = deepChecks.idAttestation,
-                    strongBox = deepChecks.strongBox,
+                    strongBox = deepChecks.strongBox.copy(binderObservation = strongBoxBinder),
                     native = native,
                     soter = soter,
                     bootConsistency = bootConsistency,
+                    isolatedVbmeta = isolatedVbmeta,
                 ),
             )
         }.getOrElse { throwable ->

@@ -24,6 +24,23 @@ internal class HelperProbeProxy(
     private val remote: IBinder,
 ) {
 
+    fun readVbmetaDigest(): IsolatedVbmetaRead {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(HelperProbeProtocol.DESCRIPTOR)
+            check(remote.transact(HelperProbeProtocol.TRANSACTION_READ_VBMETA_DIGEST, data, reply, 0))
+            reply.readException()
+            val uid = reply.readInt()
+            val value = reply.readString()
+            if (uid < 0 || value == null) IsolatedVbmetaRead(detail = "Isolated property read unavailable.")
+            else IsolatedVbmetaRead(uid = uid, value = value, detail = "Isolated property read completed.")
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
     fun collectSnapshot(): String {
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
@@ -75,6 +92,20 @@ internal class HelperProbeProxy(
             )
             reply.readException()
             reply.readInt() != 0
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun collectProcessGroups(): String {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(HelperProbeProtocol.DESCRIPTOR)
+            remote.transact(HelperProbeProtocol.TRANSACTION_COLLECT_PROCESS_GROUPS, data, reply, 0)
+            reply.readException()
+            reply.readString().orEmpty()
         } finally {
             data.recycle()
             reply.recycle()

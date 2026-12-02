@@ -68,6 +68,8 @@ internal fun bootSignalLevel(artifacts: TeeScanArtifacts): TeeSignalLevel {
     val root = artifacts.snapshot.rootOfTrust
     return when {
         artifacts.bootConsistency.hasHardAnomaly -> TeeSignalLevel.FAIL
+        artifacts.isolatedVbmeta.state == IsolatedVbmetaState.MISMATCH -> TeeSignalLevel.WARN
+        artifacts.isolatedVbmeta.state == IsolatedVbmetaState.UNAVAILABLE -> TeeSignalLevel.INFO
         root == null -> TeeSignalLevel.INFO
         !artifacts.bootConsistency.runtimePropsAvailable -> TeeSignalLevel.INFO
         artifacts.bootConsistency.runtimeComparisonPerformed -> TeeSignalLevel.PASS
@@ -162,8 +164,8 @@ internal fun rkpProvisionedManufacturerLevel(artifacts: TeeScanArtifacts): TeeSi
 ) {
     RkpProvisionedManufacturerAnomalyKind.MISMATCH -> TeeSignalLevel.FAIL
     RkpProvisionedManufacturerAnomalyKind.NONE -> TeeSignalLevel.PASS
-    RkpProvisionedManufacturerAnomalyKind.DISMISSED_NO_PROVISIONING_MANUFACTURER,
-    RkpProvisionedManufacturerAnomalyKind.DISMISSED_NO_ATTESTED_MANUFACTURER -> TeeSignalLevel.INFO
+    RkpProvisionedManufacturerAnomalyKind.PARTIALLY_EVALUATED,
+    RkpProvisionedManufacturerAnomalyKind.UNAVAILABLE -> TeeSignalLevel.INFO
 }
 
 internal fun indicatorLevel(

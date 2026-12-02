@@ -23,6 +23,15 @@ public data class PropAreaFinding(
     val context: String,
     val holeCount: Int,
     val detail: String,
+    val allocationOverlap: Boolean = false,
+)
+
+public data class PropAreaValueRead(
+    val property: String,
+    val context: String,
+    val areaValue: String,
+    val libcValue: String?,
+    val areaProperty: String = property,
 )
 
 public data class SystemPropertiesNativeSnapshot(
@@ -35,9 +44,12 @@ public data class SystemPropertiesNativeSnapshot(
     val propAreaAvailable: Boolean = false,
     val propAreaContextCount: Int = 0,
     val propAreaHoleCount: Int = 0,
+    val propAreaParseFailures: Int = 0,
     val propAreaFindings: List<PropAreaFinding> = emptyList(),
     val readOnlyPropertyHandleAvailable: Boolean = false,
     val readOnlyPropertyHandleCheckedCount: Int = 0,
+    val rawPropertyAreaCount: Int = 0,
+    val rawPropertyReads: List<PropAreaValueRead> = emptyList(),
     /**
      * Why this snapshot is or is not usable. [available] alone cannot distinguish "the probe ran and
      * found nothing" from "the probe never ran", so the reason is carried here.

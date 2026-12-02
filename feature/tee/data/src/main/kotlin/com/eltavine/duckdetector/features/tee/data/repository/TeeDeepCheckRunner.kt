@@ -106,11 +106,12 @@ internal class TeeDeepCheckRunner(
     private val operationPruningProbe = OperationPruningProbe()
     private val dualAlgorithmProbe = DualAlgorithmChainProbe(trustAnalyzer)
     private val idAttestationProbe = IdAttestationProbe()
-    private val strongBoxProbe = StrongBoxBehaviorProbeSuite(appContext, collector)
+    private val strongBoxProbe = StrongBoxBehaviorProbeSuite(collector)
 
     suspend fun collect(
         useStrongBox: Boolean,
         deepChecksAllowed: Boolean,
+        strongBoxAdvertised: Boolean,
         snapshot: com.eltavine.duckdetector.capability.attestation.data.AttestationSnapshot,
         vintfKeyMintVersion: VintfKeyMintVersionResult,
         timingSideChannel: com.eltavine.duckdetector.features.tee.data.verification.keystore.TimingSideChannelResult,
@@ -186,13 +187,12 @@ internal class TeeDeepCheckRunner(
         val operationErrorPath = async { operationErrorPathProbe.inspect() }
         val biometricIntegration = async { biometricIntegrationProbe.inspect() }
         val updateSubcomponent = async { updateSubcomponentProbe.inspect(useStrongBox = useStrongBox) }
-        val pruning = async { operationPruningProbe.inspect(useStrongBox = useStrongBox) }
         val dualAlgorithm = async {
             val comparison = collector.collectComparisonChains(useStrongBox = useStrongBox)
             dualAlgorithmProbe.inspect(comparison.first, comparison.second)
         }
         val idAttestation = async { idAttestationProbe.inspect(snapshot) }
-        val strongBox = async { strongBoxProbe.inspect() }
+        val strongBox = async { strongBoxProbe.inspect(strongBoxAdvertised) }
         val pairConsistencyResult = pairConsistency.await()
         val aesGcmResult = aesGcm.await()
         val lifecycleResult = lifecycle.await()
@@ -211,7 +211,6 @@ internal class TeeDeepCheckRunner(
         val operationErrorPathResult = operationErrorPath.await()
         val biometricIntegrationResult = biometricIntegration.await()
         val updateSubcomponentResult = updateSubcomponent.await()
-        val pruningResult = pruning.await()
         val dualAlgorithmResult = dualAlgorithm.await()
         val idAttestationResult = idAttestation.await()
         val strongBoxResult = strongBox.await()
@@ -243,6 +242,8 @@ internal class TeeDeepCheckRunner(
         // 放在基础 update 失败探针之后：此探针判断成功 KEY_ID update 后的持久叙事，而不是 update 失败本身。
         val updateSubcomponentStaleResponsePersistence =
             updateSubcomponentStaleResponsePersistenceProbe.inspect(useStrongBox = useStrongBox)
+
+        val pruningResult = operationPruningProbe.inspect(useStrongBox = useStrongBox)
 
         DeferredChecks(
             pairConsistency = pairConsistencyResult,

@@ -28,20 +28,31 @@ The LSPosed detector asks whether an Xposed-style framework (LSPosed, EdXposed, 
 - Result states: detected, clean, unavailable.
 - Interpretation: framework frames and bridge answers are danger; log tags are supporting evidence.
 
+### Package service output and Binder timing
+
+- Observable signal: a fixed package shell-command argument error containing a legacy hook fingerprint, and latency ratios for the activity service's four NativeTest transaction paths.
+- Producing subsystem: PackageManager shell command dispatch and Binder transaction handling.
+- Mechanism: the expected missing-argument exception supplies a response control for the server-side stack observation. Timing reproduces NativeTest InitTransactions: 20 complete rounds, each with 100 synchronous calls for the control and each of four targets, using action 2 and the original parcel fields. JNI resolves ServiceManager, Parcel and IBinder methods once, prepares fresh parcels for every batch, retains references for the collection, and invokes IBinder.transact using the original batch clock and payload. Service lookup and Kotlin cancellation/frame callbacks are outside the timed loop; a native CLOCK_MONOTONIC check before each transaction and after the batch prevents starting another call after deadline expiry. This check adds small measured overhead. An in-flight synchronous call cannot be interrupted. Actual Choreographer frame callbacks separate rounds, adapting the original EGL render-loop separation to the dashboard without blocking its UI thread; this is not the identical NativeActivity rendering workload. Only the Binder timing phase runs exclusively against participating scans; preceding and following probes use ordinary shared admission. The SDK Detector.run entry point participates in the same gate. The gate does not stop independent background activity or an already in-flight Binder call after its deadline. Per-round raw elapsed nanoseconds are retained in the report. The direct bridge probes remain independent.
+- References: frameworks/base `5dc587ee35be`, core/java/android/os/Binder.java, services/core/java/com/android/server/pm/PackageManagerShellCommand.java; frameworks/libs/modules-utils `a11fa5c`, BasicShellCommandHandler; inspected LSPosed-Irena `0c2a7798` and Sui `2d81fb2` bridge handlers. NativeTest-publish checker.cpp (FindSystemServer, FindTransactions) supplies the legacy markers and thresholds, not an AOSP guarantee.
+- Applicability: server observation on Android 13–17; timing requires an accessible activity Binder. Both handled and unhandled replies are timed; the response is not required to be unhandled.
+- Visibility limits: hidden APIs, service visibility, synchronous Binder deadlines and scheduling noise. The original action-2 workload is used. GET_BINDER handling may change remote state; SR and Pumpcin contracts are not verified independently. Each scan starts a fresh sample; an incomplete round or a failed/expired scan is not carried across scans.
+- Result states: server expected response without marker, marker present, unavailable or unsupported; timing above threshold (>1.4 for LSPosed, SR and Pumpcin, >1.7 for Sui), below threshold, partial coverage, unavailable.
+- Interpretation: either a validated server marker or an original timing predicate independently produces DANGER, without requiring a direct bridge hit. Timing remains heuristic evidence and does not establish framework identity. A direct bridge answer retains its stronger verdict; partial or failed timing is not a complete negative.
+
 ### Zygote permission GIDs
 
-- Observable signal: permissions granted to this app whose mapped supplementary GIDs are missing from /proc/self/status.
-- Producing subsystem: zygote, which sets supplementary GIDs from the platform permission map.
-- Mechanism: a framework that respawns or re-specializes the process can lose the GIDs zygote would have set.
-- References: frameworks/base data/etc/platform.xml (permission to GID mapping, for example INTERNET to inet); kernel/common Documentation/filesystems/proc.rst (status Groups).
-- Applicability: permissions with a mapped GID only.
-- Visibility limits: none beyond reading this process's own status.
-- Result states: mismatch, consistent.
-- Interpretation: a missing GID for a granted permission is a warning.
+- Observable signal: a granted app permission is missing its mapped supplementary GID, or the plain isolated helper is missing readproc (GID 3009).
+- Producing subsystem: zygote's permission GID assignment for the app and group inheritance for a plain isolated child.
+- Mechanism: the existing Zygote permissions method combines the app's /proc/self/status audit with a lightweight group query to the shared isolated helper. The helper must have the ISOLATED profile and the same parent as the app. The app itself is not required to have readproc. The two observations remain separate in the details and neither failure erases a finding from the other.
+- References: frameworks/base data/etc/platform.xml (permission to GID mapping); [AID_READPROC, line 173](https://android.googlesource.com/platform/system/core/+/android16-release/libcutils/include/private/android_filesystem_config.h#173); [init.zygote64.rc, line 5](https://android.googlesource.com/platform/system/core/+/android16-release/rootdir/init.zygote64.rc#5); [ProcessList.java, lines 1879–1882](https://android.googlesource.com/platform/frameworks/base/+/android16-release/services/core/java/com/android/server/am/ProcessList.java#1879); [SetGids, lines 534–555](https://android.googlesource.com/platform/frameworks/base/+/android16-release/core/jni/com_android_internal_os_Zygote.cpp#534); [ACK proc Groups, lines 199–206](https://android.googlesource.com/kernel/common/+/refs/heads/android15-6.6/fs/proc/array.c#199). The [reviewed Android 10, 11, 16 and 17 paths](../zygisk/SYSTEM_PTRACE_IO.md#isolated-readproc-check) all retain readproc for a plain isolated child.
+- Applicability: mapped granted permissions for the host audit; the ordinary isolated helper with app zygote disabled for the readproc audit. Even if no host permission maps to an audited GID, the isolated check still runs.
+- Visibility limits: absent or malformed Groups, helper failures, wrong profiles and different parents reduce coverage without implying missing groups. An empty successful group list is observable absence. Vendor changes may differ from the AOSP inheritance path. The shared helper is a separate process from Zygisk's I/O service, which still checks its own readproc precondition.
+- Result states: host permission mismatch (existing DANGER), isolated readproc missing (WARNING/yellow), consistent, partial or unavailable. Positive results take priority over reduced coverage in the existing method row and report.
+- Interpretation: missing isolated readproc adds one yellow warning and does not establish ptrace or identify an injection framework. The existing host permission mismatch severity is unchanged; the previous documentation calling it a warning did not match the implementation. Zygisk no longer displays or counts a second readproc warning. No new card or method is added.
 
 ### Dirty policy rules and native traces
 
-- Observable signal: LSPosed-related allowed edges from the SELinux oracle, framework mappings in /proc/self/maps and keyword residue in readable heap regions.
+- Observable signal: LSPosed-related allowed edges from the SELinux oracle, framework mappings in /proc/self/maps and keyword residue in readable heap regions (fault-safe pipe copy without requiring access to /proc/self/mem or generating self-read IN_ACCESS events).
 - Producing subsystem: the loaded SELinux policy and this process's memory.
 - Mechanism: LSPosed ships policy rules and maps its native libraries into hooked processes.
 - References: capability/selinuxpolicy/EVIDENCE.md for the oracle; kernel/common Documentation/filesystems/proc.rst for maps. Discovery only for the LSPosed rule names and library names.
@@ -60,3 +71,4 @@ The LSPosed detector asks whether an Xposed-style framework (LSPosed, EdXposed, 
 - Visibility limits: without QUERY_ALL_PACKAGES, filtering hides most packages, which is reported.
 - Result states: found, clean, restricted.
 - Interpretation: packages alone are softer residue than runtime signals.
+- Optional legacy Binder timing and server observations retain their individual support rows and positive evidence, but an unimplemented optional protocol alone does not reduce the core detector's coverage verdict.

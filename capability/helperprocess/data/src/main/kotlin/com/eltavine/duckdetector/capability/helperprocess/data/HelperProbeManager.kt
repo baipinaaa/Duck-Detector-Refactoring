@@ -48,6 +48,28 @@ public open class HelperProbeManager(
         payloadCollector = HelperProbeProxy::collectProcMountView,
     )
 
+    public open suspend fun collectProcessGroups(): HelperProcessSnapshot = collectRemote(
+        timeoutMs = DETECTION_TIMEOUT_MS,
+        payloadCollector = HelperProbeProxy::collectProcessGroups,
+    )
+
+    /** Fixed read-only query; no caller-selected property names are accepted. */
+    public suspend fun readIsolatedVbmetaDigest(): IsolatedVbmetaRead {
+        val appContext = context?.applicationContext
+            ?: return IsolatedVbmetaRead(detail = "Helper context unavailable.")
+        if (expectedProfile != HelperProcessProfile.ISOLATED) {
+            return IsolatedVbmetaRead(detail = "Isolated helper required.")
+        }
+        return withTimeoutOrNull(DETECTION_TIMEOUT_MS) {
+            performRemoteCall(
+                context = appContext,
+                onConnected = HelperProbeProxy::readVbmetaDigest,
+                onNullBinder = { IsolatedVbmetaRead(detail = "Helper returned a null Binder.") },
+                onError = { IsolatedVbmetaRead(detail = it) },
+            )
+        } ?: IsolatedVbmetaRead(detail = "Isolated property read timed out.")
+    }
+
     private suspend fun collectRemote(
         timeoutMs: Long,
         payloadCollector: (HelperProbeProxy) -> String,

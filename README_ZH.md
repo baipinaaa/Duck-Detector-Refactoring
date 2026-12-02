@@ -69,13 +69,17 @@ DuckDetector 在 Android 设备上采集并关联与安全相关的证据，用�
 
 # 检测范围
 
+System Properties 会自行映射可读取的属性区域，将稳定读值与 libc 比较，包含 attestation manufacturer 相关属性。发现差异时展示两边的值；没有完成任何比对时显示覆盖不足。兼容性和可见性限制见[属性映射比对证据](./feature/systemproperties/EVIDENCE.md#mapped-property-values-versus-libc)。
+
+System Properties 还会逐项比较有属性来源的 Build / Build.VERSION 字段、native libc 和独立映射值，覆盖设备身份、构建与版本、安全补丁、ABI、构建标志及全部五个 attestation 身份字段，并按各字段的框架规则转换后比较。不支持的字段会跳过，来源不可用时保留为覆盖不足。详见[Build 三方一致性证据](./feature/systemproperties/EVIDENCE.md#build-libc-and-mapped-property-consistency)。TEE 的 RKP 检查保留证书相关比对。
+
 当前覆盖以下功能域，每项都链接到对应的证据记录（英文），说明检测器检查什么、为什么构成证据，以及哪些情况它观察不到：
 
 [`ADB Runtime`](./feature/adbruntime/EVIDENCE.md) · [`Bootloader`](./feature/bootloader/EVIDENCE.md) · [`Custom ROM`](./feature/customrom/EVIDENCE.md) · [`Dangerous Apps`](./feature/dangerousapps/EVIDENCE.md) · [`Kernel Check`](./feature/kernelcheck/EVIDENCE.md) · [`LSPosed`](./feature/lsposed/EVIDENCE.md) · [`Memory`](./feature/memory/EVIDENCE.md) · [`Mount`](./feature/mount/EVIDENCE.md) · [`Native Root`](./feature/nativeroot/EVIDENCE.md) · [`Play Integrity Fix`](./feature/playintegrityfix/EVIDENCE.md) · [`Root Managers`](./feature/rootmanagers/EVIDENCE.md) · [`SELinux`](./feature/selinux/EVIDENCE.md) · [`SU`](./feature/su/EVIDENCE.md) · [`System Properties`](./feature/systemproperties/EVIDENCE.md) · [`TEE`](./feature/tee/EVIDENCE.md) · [`Virtualization`](./feature/virtualization/EVIDENCE.md) · [`Zygisk`](./feature/zygisk/EVIDENCE.md)
 
 Dangerous Apps 还根据 frknkrc44 提供的报告，检查广播与包查询的对照行为、内核 UID 任务可见性，以及 seccomp 用户通知过滤器对 getpriority 查询的拦截。异常与回调语义差异只作为辅助警告。重复回调超时须通过穿插的自身包名对照，仅作为低置信度时间异常；可见性受限与扫描不完整分别保留覆盖状态。版本限制与来源说明见 [HMA 行为检测证据](./feature/dangerousapps/EVIDENCE.md#hma-behavior-checks)。
 
-Android 15–17 还会以信息级展示实验性的非即时应用 UID 权限与包关联一致性检查，无需目标进程正在运行，也不据此识别隐藏模块；UID 包关联复核绕过 Java 客户端缓存。
+Android 15–17 还会比较非即时应用 UID 权限与包关联；前后对照通过且重复查询仍有差异时显示警告，无需目标进程正在运行，也不据此识别隐藏模块；UID 包关联复核绕过 Java 客户端缓存。
 
 其中，`Play Integrity Fix` 检测的是与完整性伪装修改相关的本地迹象，并不会返回 Google Play Integrity API 的官方判定。TEE 模块检查 Android KeyStore 与设备证明证据，包括证书链、安全级别、吊销数据，以及设备支持时的部分 KeyMint、StrongBox 和 Soter 行为。RKP 构建元数据仅作为证书诊断信息展示，其中的 approval 值不能用于判定 CTS 状态，RKP V3 也同样如此。
 
@@ -91,6 +95,9 @@ SELinux 检测还保留了 app-zygote 阶段的 SID 表查询与注册对照实�
 - **进程隔离：** 部分 Zygisk、Mount、Native Root、虚拟化、SELinux、LSPosed 和 TEE 检查运行在独立进程或隔离服务中，用于对照不同进程边界下的证据。
 - **退出处理器证据：** Zygisk 检查在普通应用进程内读取 libc 回调映射及连续清空条目，明确保留覆盖限制；发现的模式属于启发式证据，不直接标识注入框架。
 - **证据关联：** 仪表盘分别展示检测项与覆盖状态，不将单个启发式信号视为确定结论。
+
+Zygisk 现有的 Methods 区域新增 [init 和 zygote 的 ptrace I/O 检测](feature/zygisk/SYSTEM_PTRACE_IO.md)。读数通过校准且唯一匹配被追踪线程时，对应行和卡片报红；无法采集、读数不稳定或存在多解时保留为未知。检测在 Android 10+ 的普通隔离服务中运行，不读取 logcat；zygote 指当前应用的父进程，不同时覆盖两个 ABI 的 zygote。
+LSPosed 现有的 **Zygote permissions** 项同时检查普通隔离 helper 的 readproc 组（GID 3009）。确认缺失时报黄色警告；组信息检查失败仍显示为不可用，不算缺失。Zygisk 的 I/O 服务保留自身的 readproc 前置检查，不再重复显示组异常警告。
 
 Native Root 另有默认关闭的 [fsnotify SRCU 时序实验](feature/nativeroot/SRCU_TIMING.md)。用户明确启用后，它在支持的 Android 12–14 环境中临时修改私有动态权限，比较 inotify 实例关闭的延迟。重复延迟只作为竞争的辅助证据，不判定 KernelSU；阈值仍待真机校准，独立进程超时也无法恢复阻塞的内核。
 
@@ -204,6 +211,8 @@ for s in .github/scripts/check-*.py; do python3 "$s"; done
 - `ANDROID_KEY_PASSWORD`
 
 未完整配置时，本地 `release` 构建会使用 debug 密钥签名，不能将该产物视为官方发布版本。
+
+对于 fork 仓库，推送 `main` 会运行无需 Secrets 的 `CI`（单元测试、原生构建、lint 等），不会默认使用上游的 Telegram 发布流程。要启用自己的自动发布，请先在仓库 **Settings → Secrets and variables → Actions → Variables** 创建 `ENABLE_TELEGRAM_RELEASE=true`，再在 **Settings → Environments → Telegram** 中配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`。未配置这些凭据时，手动触发或通过版本标签启动的发布流程仍会明确失败，绝不回退为 debug 签名的正式发布包。
 
 # 隐私与限制
 

@@ -199,13 +199,13 @@ internal fun SystemPropertiesRepository.buildBuildConstantSignals(): List<System
 internal fun SystemPropertiesRepository.buildPropAreaSignals(
     nativeSnapshot: SystemPropertiesNativeSnapshot,
 ): List<SystemPropertySignal> {
-    return nativeSnapshot.propAreaFindings.map { finding ->
+    return nativeSnapshot.propAreaFindings.filterNot { it.allocationOverlap }.map { finding ->
         SystemPropertySignal(
-            property = "prop_area hole: ${finding.context}",
-            description = "Raw property area layout residue",
-            value = "${finding.holeCount} hole(s)",
+            property = if (finding.holeCount > 0) "prop_area hole: ${finding.context}" else "prop_area metadata: ${finding.context}",
+            description = if (finding.holeCount > 0) "Raw property area layout residue" else "Property area metadata observation",
+            value = if (finding.holeCount > 0) "${finding.holeCount} hole(s)" else "Metadata differs",
             category = SystemPropertyCategory.PROPERTY_CONSISTENCY,
-            severity = propAreaSeverity(finding.context),
+            severity = if (finding.holeCount > 0) propAreaSeverity(finding.context) else SystemPropertySeverity.WARNING,
             source = SystemPropertySource.NATIVE_LIBC,
             detail = buildString {
                 append("Context: ")
@@ -255,6 +255,8 @@ internal fun SystemPropertiesRepository.friendlyInfoLabel(
         "ro.product.brand" -> "Brand"
         "ro.product.device" -> "Device codename"
         "ro.product.manufacturer" -> "Manufacturer"
+        "ro.product.manufacturer_for_attestation" -> "Manufacturer for attestation"
+        "ro.product.vendor.manufacturer" -> "Vendor manufacturer"
         "ro.hardware" -> "Hardware"
         "ro.boot.vbmeta.hash_alg" -> "VBMeta hash algorithm"
         "ro.boot.vbmeta.size" -> "VBMeta size"

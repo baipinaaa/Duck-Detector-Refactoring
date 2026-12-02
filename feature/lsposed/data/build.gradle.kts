@@ -25,12 +25,15 @@ android {
 
 dependencies {
     implementation(project(":core:evidence"))
+    api(project(":capability:helperprocess:data"))
     implementation(project(":capability:packageinventory:data"))
     api(project(":capability:packageinventory:domain"))
     api(project(":capability:selinuxpolicy:data"))
     api(project(":core:detector"))
     api(project(":core:native"))
     implementation(project(":core:platform"))
+    implementation(project(":core:scan"))
     api(project(":feature:lsposed:domain"))
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.annotation)
 }
